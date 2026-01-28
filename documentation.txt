@@ -1,0 +1,142 @@
+# 📘 Project Documentation: Inspection & Reporting System
+
+**Backend Technology:** NestJS (Node.js) & MongoDB (Mongoose)
+**Architecture:** Relational Template Engine with Deep Cloning
+
+---
+
+## 1. Executive Summary
+
+This backend system is a **dynamic inspection engine** designed for property management and field inspections. It solves the problem of static forms by allowing administrators to build complex, reusable inspection "blueprints" (Templates) which are automatically converted into live reports when a job is scheduled.
+
+Unlike simple form builders, this system uses a **relational, object-oriented approach**:
+* **Templates** are deep, nested structures of Services, Sections, and Findings.
+* **Reports** are "cloned" from these templates but remain independent once created, preserving historical data integrity.
+* **Workflow** covers the entire lifecycle: Booking → Inspection → Reporting → Completion.
+
+---
+
+## 2. Core Architecture & Logic
+
+### 2.1 The "Clone" Logic (The Heart of the System)
+The most critical feature is the **Report Generation Engine**. We do not simply copy-paste text; the system clones entire database structures to ensure data integrity.
+
+1.  **The Trigger:** A user books a new `Inspection` and selects a `Service` (e.g., "Full Home Inspection").
+2.  **The Fetch:** The system pulls the `TemplateService` and deep-populates all its `TemplateReportSections` and `TemplateFindings`.
+3.  **The Transformation:**
+    * The system iterates through every section and finding in the blueprint.
+    * It strips away the "Template" metadata.
+    * It instantiates new, live `ReportSection` and `Finding` objects embedded within a new `Report` document.
+4.  **The Result:** A partially filled "Report Skeleton" is generated in the database, pre-loaded with specific questions, severity defaults, and instructions, waiting for the inspector.
+
+### 2.2 Relational Data Model (3-Tier Hierarchy)
+To ensure modularity, we use a strict hierarchy:
+
+* **Tier 1: Service (The Product)**
+    * *Example:* "Standard Residential Inspection"
+    * *Role:* The container. It holds the Sections.
+* **Tier 2: ReportSection (The Category)**
+    * *Example:* "Roofing", "HVAC", "Electrical"
+    * *Role:* Organizes findings and holds specific instructions for the inspector.
+* **Tier 3: Finding (The Observation)**
+    * *Example:* "Missing Shingles", "Corroded Wiring"
+    * *Role:* The atomic unit. Contains the default text, severity, and recommendation logic.
+
+---
+
+## 3. Detailed Data Flow (The Lifecycle)
+
+This describes the journey of data through the system from configuration to final delivery.
+
+### Phase 1: Blueprint Creation (Admin Role)
+*Goal: Set up the templates so inspectors have standardized forms.*
+
+1.  **Create Findings:** Admin defines common issues (e.g., "Leaky Faucet", "Cracked Window").
+2.  **Create Sections:** Admin groups findings into logical chapters (e.g., "Plumbing", "Windows").
+3.  **Create Service:** Admin bundles sections into a sellable service (e.g., "Full House Inspection").
+    * *Note:* This process is done "Bottom-Up" to satisfy database foreign key constraints.
+
+### Phase 2: Booking (Coordinator Role)
+*Goal: Schedule the job.*
+
+1.  **Create Inspection:** Coordinator selects a Property, an Inspector, and a Service Template.
+2.  **System Action:** The backend automatically generates the `Report` document based on the selected Template. Status is set to `SCHEDULED`.
+
+### Phase 3: Execution (Inspector Role)
+*Goal: Data collection in the field.*
+
+1.  **Fetch Report:** Inspector's app requests the generated `Report` skeleton.
+2.  **Update Data:** Inspector checks off items. If an issue is found:
+    * They mark it as `Observed`.
+    * They upload a photo (via the Media Module).
+    * They adjust the severity (e.g., from `MINOR` to `MAJOR`).
+3.  **Submit:** Inspector sends a `PATCH` request with the finalized data.
+
+### Phase 4: Completion (System)
+*Goal: Finalization.*
+
+1.  **Status Update:** Inspection status changes to `COMPLETED`.
+2.  **Locking:** The report becomes a historical record for the client.
+
+---
+
+## 4. Key Entities & Database Schema
+
+### 🏠 Inspection Entity
+* `status`: Enum (SCHEDULED, IN_PROGRESS, COMPLETED, CANCELED)
+* `dateScheduled`: Date
+* `property`: Reference to **Property**
+* `inspector`: Reference to **User**
+* `report`: Reference to **Report** (One-to-One link)
+* `service`: Reference to **TemplateService** (The blueprint used)
+
+### 📄 Report Entity
+* `inspection`: Reference back to Inspection
+* `overallSummary`: String (Executive summary)
+* `overallRating`: Enum (PASS, FAIL, PASS_WITH_ISSUES)
+* `sections`: **[Embedded Array]**
+    * `title`: String
+    * `findings`: **[Embedded Array]**
+        * `title`: String
+        * `severity`: String
+        * `media`: [Array of URLs]
+        * `notes`: String
+
+### 🧩 Template Entities
+* **TemplateService:** Holds `sections` (Array of ObjectIds).
+* **TemplateReportSection:** Holds `defaultFindings` (Array of ObjectIds).
+* **TemplateFinding:** Holds `defaultSeverity` and `defaultRecommendation`.
+
+---
+
+## 5. API Capabilities
+
+### 🛠️ For Admins (Configuration)
+* `POST /template-finding`: Define new inspection criteria.
+* `POST /template-report-section`: Build new report chapters.
+* `POST /template-service`: Launch new inspection products.
+
+### 📅 For Coordinators (Scheduling)
+* `POST /property`: Register new client properties.
+* `POST /inspection`: Book an inspection (Auto-generates the report).
+* `PATCH /inspection/:id`: Reschedule or cancel jobs.
+
+### 🕵️ For Inspectors (Field Work)
+* `GET /reports/:id`: Download the checklist for the job.
+* `PATCH /reports/:id`: Upload findings, photos, and notes.
+* `POST /media`: Upload images to cloud storage (AWS S3 / Local).
+
+### 👤 For Users (Access)
+* `POST /auth/login`: Secure access (JWT).
+* `GET /users/me`: Get profile details.
+
+---
+
+## 6. Demonstration Script
+
+To demonstrate this system's capabilities effectively:
+
+1.  **Show the "Menu":** Use Postman to create a Template (Service) with 2 Sections and 4 Findings. Explain that this is the catalog of services offered.
+2.  **Book a Job:** Create an `Inspection` using that Template. Show the API response—specifically highlighting the generated `report` ID.
+3.  **Show the Automation:** Immediately `GET` that Report ID. Show that the JSON is **already filled out** with the sections and findings from the template, waiting for the inspector's input.
+4.  **Finish the Job:** Send a `PATCH` request to the Report to simulate the inspector adding a photo and a comment. Show the Inspection status updating to `COMPLETED`.
